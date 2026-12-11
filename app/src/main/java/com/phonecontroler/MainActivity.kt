@@ -98,7 +98,7 @@ private fun Overview(context: Context, refresh: Int) {
 
 @Composable
 private fun MemoryPage(context: Context, refresh: Int) {
-    val am = context.getSystemService<ActivityManager>()
+    val am = context.getSystemService(ActivityManager::class.java)
     val mi = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
     val used = (mi.totalMem-mi.availMem).coerceAtLeast(0)
     Column {
