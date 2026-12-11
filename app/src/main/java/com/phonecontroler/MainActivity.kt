@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -31,6 +32,7 @@ import rikka.shizuku.Shizuku
 private val Bg = Color(0xFF10131B)
 private val Panel = Color(0xFF1B2130)
 private val Accent = Color(0xFF718BFF)
+private const val SHIZUKU_PERMISSION_REQUEST = 1001
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,7 +45,6 @@ class MainActivity : ComponentActivity() {
 private fun PhoneApp() {
     val context = LocalContext.current
     var page by remember { mutableStateOf(0) }
-    var refresh by remember { mutableIntStateOf(0) }
     val titles = listOf("Обзор", "Память", "Приложения", "Устройство")
     Scaffold(containerColor = Bg, bottomBar = {
         NavigationBar(containerColor = Panel) {
@@ -57,8 +58,8 @@ private fun PhoneApp() {
             Text(titles[page], style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
             when (page) {
-                0 -> Overview(context, refresh)
-                1 -> MemoryPage(context, refresh)
+                0 -> Overview(context)
+                1 -> MemoryPage(context)
                 2 -> AppsPage(context)
                 else -> DevicePage(context)
             }
@@ -78,26 +79,106 @@ private fun Tile(title: String, value: String, detail: String = "") {
 }
 
 @Composable
-private fun Overview(context: Context, refresh: Int) {
+private fun ShizukuPanel() {
+    var binder by remember { mutableStateOf(runCatching { Shizuku.pingBinder() }.getOrDefault(false)) }
+    var granted by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Проверка Shizuku…") }
+
+    val binderReceived = remember {
+        Shizuku.OnBinderReceivedListener {
+            binder = true
+            granted = runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+            message = if (granted) "Разрешение уже выдано" else "Shizuku запущен. Запроси разрешение."
+        }
+    }
+    val binderDead = remember {
+        Shizuku.OnBinderDeadListener {
+            binder = false
+            granted = false
+            message = "Соединение с Shizuku потеряно"
+        }
+    }
+    val permissionResult = remember {
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == SHIZUKU_PERMISSION_REQUEST) {
+                granted = grantResult == PackageManager.PERMISSION_GRANTED
+                message = if (granted) "Разрешение Shizuku выдано" else "Разрешение не выдано"
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        Shizuku.addBinderReceivedListener(binderReceived)
+        Shizuku.addBinderDeadListener(binderDead)
+        Shizuku.addRequestPermissionResultListener(permissionResult)
+        binder = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        if (binder) {
+            granted = runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+            message = if (granted) "Разрешение уже выдано" else "Shizuku запущен. Запроси разрешение."
+        } else {
+            message = "Сначала запусти Shizuku"
+        }
+        onDispose {
+            Shizuku.removeBinderReceivedListener(binderReceived)
+            Shizuku.removeBinderDeadListener(binderDead)
+            Shizuku.removeRequestPermissionResultListener(permissionResult)
+        }
+    }
+
+    Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Shizuku", color = Accent, style = MaterialTheme.typography.labelLarge)
+            Text(
+                when {
+                    !binder -> "Не подключён"
+                    granted -> "Подключён · разрешение выдано"
+                    else -> "Работает · нужно разрешение"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    if (binder && !granted) {
+                        runCatching { Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST) }
+                            .onFailure { message = "Не удалось запросить разрешение: ${it.message ?: "ошибка"}" }
+                    }
+                },
+                enabled = binder && !granted,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (granted) "Разрешение получено" else "Запросить разрешение Shizuku")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Overview(context: Context) {
     val battery = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
     val am = context.getSystemService(ActivityManager::class.java)
     val mi = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
     val stat = StatFs(Environment.getDataDirectory().path)
     val total = stat.totalBytes / 1024 / 1024 / 1024
     val free = stat.availableBytes / 1024 / 1024 / 1024
-    val shizuku = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
     LazyColumn {
         item { Tile("Устройство", Build.MODEL, "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}") }
         item { Tile("Батарея", if (battery >= 0) "$battery%" else "Нет данных") }
         item { Tile("Оперативная память", "${(mi.totalMem-mi.availMem)/1024/1024} / ${mi.totalMem/1024/1024} МБ", "Свободно ${mi.availMem/1024/1024} МБ") }
         item { Tile("Хранилище", "${total-free} / $total ГБ", "Свободно $free ГБ") }
-        item { Tile("Shizuku", if (shizuku) "Подключён" else "Не подключён", "Статус проверяется безопасно") }
-        item { OutlinedButton(onClick = { (context as? Activity)?.recreate() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Обновить данные") } }
+        item { itemShizukuPanel() }
     }
 }
 
 @Composable
-private fun MemoryPage(context: Context, refresh: Int) {
+private fun itemShizukuPanel() {
+    ShizukuPanel()
+}
+
+@Composable
+private fun MemoryPage(context: Context) {
     val am = context.getSystemService(ActivityManager::class.java)
     val mi = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
     val used = (mi.totalMem-mi.availMem).coerceAtLeast(0)
