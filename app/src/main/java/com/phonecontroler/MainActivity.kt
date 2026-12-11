@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.getSystemService
 import rikka.shizuku.Shizuku
 
 private val Bg = Color(0xFF10131B)
@@ -80,8 +79,8 @@ private fun Tile(title: String, value: String, detail: String = "") {
 
 @Composable
 private fun Overview(context: Context, refresh: Int) {
-    val battery = context.getSystemService<BatteryManager>()?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-    val am = context.getSystemService<ActivityManager>()
+    val battery = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+    val am = context.getSystemService(ActivityManager::class.java)
     val mi = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
     val stat = StatFs(Environment.getDataDirectory().path)
     val total = stat.totalBytes / 1024 / 1024 / 1024
